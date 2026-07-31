@@ -285,13 +285,13 @@ All configuration flows through environment variables. See `.env.example` for th
 | `GMAIL_CREDENTIALS_PATH` / `GMAIL_TOKEN_PATH` | `credentials.json` / `token.json` | Gmail OAuth files |
 | `ADMIN_USERNAME` / `ADMIN_EMAIL` / `ADMIN_PASSWORD` | `admin` / `admin@example.com` / `admin123` | Bootstrap superuser |
 
-> **Security note:** the `ADMIN_PASSWORD` default exists for local development only. Override it in `.env` before exposing the service anywhere outside your machine.
+
 
 ---
 
 ## Screenshots
 
-> Drop your screenshots into `docs/screenshots/` and reference them below to make this README visual.
+
 
 ### Dashboard
 
@@ -334,19 +334,3 @@ All configuration flows through environment variables. See `.env.example` for th
 - **RBAC kept explicit.** Rather than scattering `is_staff` checks, a purpose-built `Administrator` model answers the single question "can this user see everything?", and every queryset enforces the scope in one place.
 - **Auditable by design.** Every ingestion run — successful or not — is recorded in `IngestionLog`, giving operators row-level insight into what was inserted and why a run failed.
 
----
-
-## Contributing
-
-1. Fork the repository.
-2. Create a feature branch: `git checkout -b feat/my-feature`.
-3. Commit your changes with a clear message.
-4. Push and open a pull request.
-
-Bug reports and feature requests are welcome via the issue tracker.
-
----
-
-## License
-
-Distributed under the MIT License.
