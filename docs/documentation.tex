@@ -1,0 +1,187 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{geometry}
+\usepackage{hyperref}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\geometry{margin=2.5cm}
+\hypersetup{colorlinks=true,linkcolor=blue,urlcolor=blue}
+
+\definecolor{codebg}{rgb}{0.95,0.95,0.95}
+\lstset{
+  backgroundcolor=\color{codebg},
+  basicstyle=\ttfamily\small,
+  breaklines=true,
+  frame=single,
+  numbers=left,
+  numberstyle=\tiny,
+}
+
+\title{Automated CSV Ingestion Pipeline\\
+       \large technical documentation}
+\author{Project Maintainers}
+\date{\today}
+
+\begin{document}
+\maketitle
+\tableofcontents
+\newpage
+
+\section{architecture overview}
+
+The pipeline is a modular data ingestion system built on Django~6.0. It
+downloads CSV files from multiple sources (HTTP upload, Gmail, S3),
+processes them entirely in memory via pandas, and persists the
+structured records into PostgreSQL. An optional React frontend provides
+a dashboard for monitoring and triggering ingestions.
+
+\begin{lstlisting}[language=bash,caption=project layout]
+.
++-- backend/
+|   +-- config/           # django settings, wsgi, asgi, urls
+|   +-- ingestion/
+|   |   +-- models.py     # client, ingestionlog
+|   |   +-- serializers.py
+|   |   +-- views.py      # drf viewsets
+|   |   +-- services/
+|   |   |   +-- csv_processor.py   # ram-only csv processing
+|   |   |   +-- db_service.py      # orchestration layer
+|   |   |   +-- email_service.py   # gmail api
+|   |   |   +-- s3_service.py      # localstack / aws s3
+|   |   |   +-- logger.py
+|   |   +-- management/commands/   # django management commands
+|   +-- requirements.txt
++-- frontend/
+|   +-- src/
+|   |   +-- components/    # react components
+|   |   +-- services/      # api client
+|   |   +-- types/         # typescript interfaces
+|   |   +-- hooks/         # custom hooks
+|   |   +-- utils/         # helpers
+|   +-- package.json
++-- docker/
+|   +-- Dockerfile.backend
+|   +-- Dockerfile.frontend
++-- docker-compose.yml
++-- scripts/              # start/stop helpers
++-- docs/                 # latex source
+\end{lstlisting}
+
+\section{data flow}
+
+\begin{enumerate}
+  \item \textbf{Source acquisition}: CSV arrives via HTTP upload,
+        Gmail attachment download, or S3 object fetch.
+  \item \textbf{In-memory processing} (\texttt{CsvProcessor}):
+        \begin{itemize}
+          \item Column names are normalised via a lookup dictionary.
+          \item Cells are cleaned (BOM, non-breaking spaces, stripping).
+          \item Status field is capitalised.
+          \item Rows missing a name are rejected.
+        \end{itemize}
+  \item \textbf{Persist}: Validated records are bulk-inserted into
+        PostgreSQL inside a single transaction (\texttt{bulk\_create},
+        batch size 500). The \texttt{IngestionLog} tracks every run.
+  \item \textbf{Expose}: A DRF API serves the data with pagination,
+        filtering, and statistics endpoints. The React frontend
+        consumes this API.
+\end{enumerate}
+
+\section{key design decisions}
+
+\subsection*{ram-first processing}
+All CSV parsing and transformation happens on pandas DataFrames in
+memory. Only after full validation are records written to the database.
+This avoids partial writes and keeps the pipeline atomic.
+
+\subsection*{localstack for s3 compatibility}
+The \texttt{S3Service} uses boto3 with a configurable endpoint. In
+development it talks to LocalStack (\texttt{localhost:4566}); in
+production you set \texttt{S3\_ENDPOINT} to the real AWS S3 URL. The
+code is identical.
+
+\begin{lstlisting}[language=python,caption=S3Service usage]
+svc = S3Service()
+buffer = svc.download_object("incoming/clients.csv")
+# buffer is an io.BytesIO -- zero disk writes
+\end{lstlisting}
+
+\subsection*{bulk operations}
+Client records are inserted via Django's \texttt{bulk\_create} with
+batches of 500. On PostgreSQL this translates to a single multi-row
+INSERT statement, reducing round-trips by orders of magnitude.
+
+\subsection*{indexed models}
+The \texttt{Client} model includes composite indexes on
+\texttt{(status, created\_at)} and a separate index on
+\texttt{email}. The \texttt{IngestionLog} is indexed by
+\texttt{status} and \texttt{started\_at}.
+
+\section{api endpoints}
+
+\begin{tabular}{lll}
+\toprule
+method & path & description \\
+\midrule
+GET  & /api/clients/          & paginated client list \\
+GET  & /api/clients/stats/    & counts by status \\
+GET  & /api/clients/incomplete/ & clients missing data \\
+POST & /api/upload/csv/       & upload a csv file \\
+POST & /api/upload/from\_email/ & fetch csv from gmail \\
+POST & /api/upload/from\_s3/   & fetch csv from s3 \\
+GET  & /api/ingestions/       & ingestion history \\
+\bottomrule
+\end{tabular}
+
+\section{local development}
+
+\subsection*{via docker (recommended)}
+\begin{lstlisting}[language=bash]
+# start all services
+docker-compose up --build -d
+
+# create the s3 bucket
+aws --endpoint http://localhost:4566 s3 mb s3://csv-ingestion-bucket
+
+# run a management command
+docker-compose exec backend python manage.py ingest_s3 "file.csv"
+\end{lstlisting}
+
+\subsection*{native}
+\begin{lstlisting}[language=bash]
+# backend
+python -m venv .venv && source .venv/bin/activate
+pip install -r backend/requirements.txt
+cd backend
+python manage.py migrate
+python manage.py runserver
+
+# frontend (another terminal)
+cd frontend
+npm install
+npm run dev
+\end{lstlisting}
+
+\section{stack}
+
+\begin{tabular}{ll}
+\toprule
+component & technology \\
+\midrule
+backend framework & Django 6.0 + DRF \\
+database & PostgreSQL 16 \\
+object storage & LocalStack / AWS S3 \\
+background jobs & django management commands \\
+frontend & React 18 + TypeScript + Vite \\
+containerisation & Docker \& docker-compose \\
+csv processing & pandas (in-memory) \\
+email integration & Gmail API \\
+\bottomrule
+\end{tabular}
+
+\end{document}
